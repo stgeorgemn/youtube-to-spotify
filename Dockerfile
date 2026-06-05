@@ -31,6 +31,15 @@ RUN --mount=type=bind,source=package.json,target=/package.json \
     --mount=type=cache,target=/root/.npm \
     npm ci
 
+RUN --mount=type=bind,source=package.json,target=/package.json \
+    --mount=type=bind,source=package-lock.json,target=/package-lock.json \
+    --mount=type=cache,target=/root/.npm \
+    npm ci
+
+ENV PUPPETEER_CACHE_DIR=/github/home/.cache/puppeteer
+RUN mkdir -p /github/home/.cache/puppeteer \
+    && PUPPETEER_CACHE_DIR=/github/home/.cache/puppeteer npx puppeteer browsers install chrome
+
 COPY src src
 COPY package-lock.json .
 COPY package.json .
