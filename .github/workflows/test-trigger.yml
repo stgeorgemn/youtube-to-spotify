@@ -5,9 +5,9 @@ on:
     branches: [main]
 
 jobs:
-  spotify-test:
+  login-probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -24,35 +24,127 @@ jobs:
           path: ~/.cache/puppeteer
           key: puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Ensure ffmpeg is available
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-
       - name: Install Node dependencies
         run: npm ci --no-audit --no-fund
 
       - name: Ensure Chrome is installed
         run: npx puppeteer browsers install chrome
 
-      - name: Create test audio
-        run: ffmpeg -y -f lavfi -i anullsrc=r=44100:cl=mono -t 30 -q:a 9 /tmp/upload-test.mp3
-
-      - name: Run Spotify draft upload test
+      - name: Probe Spotify login page
         env:
           SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL }}
-          SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD }}
-          UPLOAD_AUDIO_FILE: /tmp/upload-test.mp3
-          EPISODE_TITLE: Automation test draft (delete me)
-          EPISODE_DESCRIPTION: Test upload to check the Spotify upload form.
-          SAVE_AS_DRAFT: 'true'
-          DRY_RUN: 'false'
-          STATE_FILE: /tmp/state.json
-        run: npm start
+        run: |
+          node - <<'NODE'
+          const puppeteer = require('puppeteer');
 
-      - name: Upload failure screenshot
-        if: failure()
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const redact = (value) => {
+            const email = process.env.SPOTIFY_EMAIL || '';
+            let text = String(value || '');
+            if (email) text = text.split(email).join('<email>');
+            return text.replace(/\s+/g, ' ').trim().slice(0, 500);
+          };
+
+          (async () => {
+            const browser = await puppeteer.launch({
+              args: [
+                '--no-sandbox',
+                '--disable-setuid-sandbox',
+                '--disable-dev-shm-usage',
+                '--disable-gpu',
+                '--disable-blink-features=AutomationControlled',
+              ],
+              headless: true,
+            });
+            const page = await browser.newPage();
+            await page.setUserAgent(
+              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
+            );
+            await page.setViewport({ width: 1600, height: 1000 });
+
+            page.on('response', async (response) => {
+              const url = response.url();
+              if (!url.includes('accounts.spotify.com') && !url.includes('creators.spotify.com')) return;
+              const request = response.request();
+              if (!['xhr', 'fetch', 'document'].includes(request.resourceType())) return;
+              let extra = '';
+              if (response.status() >= 400) {
+                try {
+                  const body = await response.text();
+                  extra = ` body=${redact(body)}`;
+                } catch (err) {
+                  extra = ' body=<unreadable>';
+                }
+              }
+              console.log('[response]', response.status(), request.method(), url.split('?')[0], extra);
+            });
+            page.on('requestfailed', (request) => {
+              console.log('[requestfailed]', request.method(), request.url().split('?')[0], request.failure().errorText);
+            });
+
+            console.log('Opening login page');
+            await page.goto('https://creators.spotify.com/pod/dashboard/episode/wizard', {
+              waitUntil: 'domcontentloaded',
+              timeout: 60000,
+            });
+            await sleep(4000);
+            console.log('URL after load:', page.url().split('?')[0]);
+
+            const describe = async () =>
+              page.evaluate(() => {
+                const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+                return {
+                  title: document.title,
+                  inputs: Array.from(document.querySelectorAll('input'))
+                    .filter(visible)
+                    .map((input) => ({
+                      id: input.id,
+                      name: input.name,
+                      type: input.type,
+                      autocomplete: input.autocomplete,
+                      placeholder: input.placeholder,
+                      valueLength: (input.value || '').length,
+                    })),
+                  buttons: Array.from(document.querySelectorAll('button'))
+                    .filter(visible)
+                    .map((button) => ({
+                      id: button.id,
+                      type: button.type,
+                      testid: button.getAttribute('data-testid'),
+                      text: (button.innerText || '').trim().slice(0, 60),
+                      disabled: button.disabled,
+                    })),
+                  text: (document.body.innerText || '').slice(0, 500),
+                };
+              });
+
+            console.log('BEFORE:', JSON.stringify(await describe()));
+
+            const emailSelector = (await page.$('#login-username'))
+              ? '#login-username'
+              : 'input[type="email"], input[name="username"]';
+            await page.click(emailSelector);
+            await page.type(emailSelector, process.env.SPOTIFY_EMAIL, { delay: 40 });
+            await sleep(500);
+            console.log('AFTER TYPING:', JSON.stringify(await describe()));
+            await page.keyboard.press('Enter');
+            console.log('Pressed Enter');
+            await sleep(7000);
+            console.log('URL after submit:', page.url().split('?')[0]);
+            console.log('AFTER ENTER:', JSON.stringify(await describe()));
+            await page.screenshot({ path: 'logs/login-probe.png' });
+            await browser.close();
+          })().catch((err) => {
+            console.error('Probe failed:', err);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Upload login probe screenshot
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: upload-failure-screenshot
-          path: logs/screenshot.png
+          name: login-probe-screenshot
+          path: logs/login-probe.png
           if-no-files-found: ignore
           retention-days: 14
