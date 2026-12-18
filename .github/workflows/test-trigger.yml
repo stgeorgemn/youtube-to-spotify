@@ -4,15 +4,84 @@ on:
   push:
     branches: [main]
 
-permissions:
-  actions: write
-
 jobs:
-  dispatch:
+  probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Start draft test upload
+      - name: Set up Deno for yt-dlp
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Download yt-dlp
+        run: |
+          curl -fsSL -o /tmp/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
+          chmod +x /tmp/yt-dlp
+          /tmp/yt-dlp --version
+
+      - name: Check cookies and test yt-dlp clients
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh workflow run sync-sermons.yml --ref main -F video_id=uieX0IZXIAY -F save_as_draft=true
+          YTDLP_COOKIES: ${{ secrets.YTDLP_COOKIES }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import pathlib
+          import time
+
+          raw = os.environ.get("YTDLP_COOKIES", "")
+          text = raw
+          if "\t" not in text and not text.startswith("# Netscape"):
+              try:
+                  decoded = base64.b64decode(text.strip(), validate=False).decode("utf-8", errors="ignore")
+                  if "\t" in decoded or decoded.startswith("# Netscape"):
+                      text = decoded
+              except Exception:
+                  pass
+          lines = [line for line in text.replace("\r\n", "\n").split("\n") if line.strip()]
+          print("length:", len(text), "lines:", len(lines))
+          print("header Netscape:", any(line.startswith("# Netscape") for line in lines[:3]))
+          valid = [line for line in lines if not line.startswith("#") and len(line.split("\t")) == 7]
+          print("valid cookie lines:", len(valid))
+          domains = sorted(set(line.split("\t")[0] for line in valid))
+          print("domains:", ", ".join(domains))
+          names = set(line.split("\t")[5] for line in valid)
+          for name in [
+              "SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO", "SIDCC",
+              "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID",
+              "__Secure-1PSIDTS", "__Secure-3PSIDTS", "__Secure-1PSIDCC", "__Secure-3PSIDCC",
+              "VISITOR_INFO1_LIVE", "VISITOR_PRIVACY_METADATA", "YSC", "PREF", "CONSENT", "SOCS",
+          ]:
+              print(f"{name}:", "present" if name in names else "missing")
+          now = int(time.time())
+          auth = [
+              line for line in valid
+              if line.split("\t")[5] in ("SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO")
+              or "PSID" in line.split("\t")[5]
+          ]
+          expired = []
+          for line in auth:
+              try:
+                  expires = int(line.split("\t")[4])
+                  if 0 < expires < now:
+                      expired.append(line.split("\t")[5])
+              except ValueError:
+                  pass
+          print("auth cookies:", len(auth), "expired:", len(expired), expired[:10])
+          print("session (0 expiry) auth cookies:", sum(1 for line in auth if line.split("\t")[4] == "0"))
+          path = pathlib.Path("/tmp/cookies.txt")
+          path.write_text(text if text.endswith("\n") else text + "\n")
+          path.chmod(0o600)
+          PY
+
+          for client in default web mweb tv tv_safari web_safari web_embedded web_music tv_samsung ios android_vr; do
+            echo "=== client: $client ==="
+            if [ "$client" = "default" ]; then
+              output=$(/tmp/yt-dlp --cookies /tmp/cookies.txt --no-playlist --skip-download --socket-timeout 20 --print "%(title)s" "https://www.youtube.com/watch?v=uieX0IZXIAY" 2>&1)
+            else
+              output=$(/tmp/yt-dlp --cookies /tmp/cookies.txt --no-playlist --skip-download --socket-timeout 20 --extractor-args "youtube:player_client=$client" --print "%(title)s" "https://www.youtube.com/watch?v=uieX0IZXIAY" 2>&1)
+            fi
+            code=$?
+            echo "exit: $code"
+            printf '%s\n' "$output" | tail -n 3
+          done
