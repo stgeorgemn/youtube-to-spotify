@@ -8,7 +8,7 @@ jobs:
   config:
     runs-on: ubuntu-latest
     steps:
-      - name: Check configuration and playlist
+      - name: Check configuration and playlist feed
         env:
           SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL }}
           SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD }}
