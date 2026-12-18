@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      save_as_draft:
+        description: 'Save the episode as a draft instead of publishing it'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -92,7 +97,7 @@ jobs:
           YOUTUBE_PLAYLIST_ID: ${{ inputs.video_id == '' && github.event_name != 'push' && (inputs.playlist_id || vars.YOUTUBE_PLAYLIST_ID) || '' }}
           SYNC_EXISTING_VIDEOS: ${{ inputs.sync_existing || vars.SYNC_EXISTING_VIDEOS || 'false' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
-          SAVE_AS_DRAFT: ${{ vars.SAVE_AS_DRAFT || 'false' }}
+          SAVE_AS_DRAFT: ${{ inputs.save_as_draft || vars.SAVE_AS_DRAFT || 'false' }}
           LOAD_THUMBNAIL: ${{ vars.LOAD_THUMBNAIL || 'false' }}
           IS_EXPLICIT: ${{ vars.IS_EXPLICIT || 'false' }}
           IS_SPONSORED: ${{ vars.IS_SPONSORED || 'false' }}

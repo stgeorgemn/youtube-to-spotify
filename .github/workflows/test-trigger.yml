@@ -8,7 +8,7 @@ jobs:
   config:
     runs-on: ubuntu-latest
     steps:
-      - name: Check configuration
+      - name: Check configuration and playlist
         env:
           SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL }}
           SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD }}
@@ -38,3 +38,28 @@ jobs:
           for name in YOUTUBE_PLAYLIST_ID MAX_VIDEOS_PER_RUN SYNC_EXISTING_VIDEOS SAVE_AS_DRAFT LOAD_THUMBNAIL IS_EXPLICIT IS_SPONSORED URL_IN_DESCRIPTION SET_PUBLISH_DATE POSTPROCESSOR_ARGS WAIT_TIMEOUT UPLOAD_TIMEOUT USER_AGENT; do
             echo "$name: ${!name:-<empty>}"
           done
+          if [ -n "$YOUTUBE_PLAYLIST_ID" ]; then
+            python3 - <<'PY'
+          import html
+          import os
+          import re
+          import urllib.parse
+          import urllib.request
+
+          playlist = os.environ["YOUTUBE_PLAYLIST_ID"]
+          url = "https://www.youtube.com/feeds/videos.xml?playlist_id=" + urllib.parse.quote(playlist)
+          request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+          xml = urllib.request.urlopen(request, timeout=30).read().decode("utf-8")
+          entries = re.findall(r"<entry>.*?</entry>", xml, re.S)
+          print(f"Feed entries: {len(entries)}")
+          for entry in entries:
+              video_id = re.search(r"<yt:videoId>([^<]+)</yt:videoId>", entry)
+              title = re.search(r"<title>(.*?)</title>", entry, re.S)
+              published = re.search(r"<published>([^<]+)</published>", entry)
+              print(
+                  f"{video_id.group(1) if video_id else '?'} | "
+                  f"{published.group(1) if published else '?'} | "
+                  f"{html.unescape(title.group(1)) if title else '?'}"
+              )
+          PY
+          fi

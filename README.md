@@ -98,6 +98,7 @@ Open **Actions -> Sync YouTube sermons to Spotify -> Run workflow**:
 - `video_id`: upload one specific YouTube video by ID and skip the playlist check. This works even without `YOUTUBE_PLAYLIST_ID`. It also marks that video in `state.json`, so the scheduled sync will not upload it again.
 - `playlist_id`: check a different playlist for this run only.
 - `sync_existing`: on a fresh state, upload all current playlist videos instead of only recording them. This uploads the whole playlist (limited by `MAX_VIDEOS_PER_RUN` per run), oldest first.
+- `save_as_draft`: save the episode as a draft instead of publishing it. Use this with `video_id` for a safe test of the Spotify login and upload flow.
 
 You can also trigger a single upload by changing `episode.json` (`{"id": "YOUTUBE_VIDEO_ID"}`) and pushing it to `main`. The push trigger only looks at `episode.json`.
 
@@ -148,7 +149,7 @@ npm start
 - `DRY_RUN=true YOUTUBE_PLAYLIST_ID=PL... STATE_FILE=/tmp/state.json npm start` checks the playlist feed and state logic without downloading or logging in to Spotify.
 - `episode.json` at the repository root is used in single-video mode when `EPISODE_ID` and `YOUTUBE_PLAYLIST_ID` are not set. `EPISODE_PATH` (default `.`) and `EPISODE_FILE` (default `episode.json`) can point somewhere else.
 - `STATE_FILE` (default `state.json`) is resolved relative to `EPISODE_PATH` when it is not an absolute path.
-- Logs are written to `logs/` in the working directory. On upload failure, a screenshot is saved to `logs/screenshot.png` and printed to the logs as base64. The GitHub workflow uploads it as the `upload-failure-screenshot` artifact.
+- Logs are written to `logs/` in the working directory. On upload failure, a screenshot is saved to `logs/screenshot.png`. The GitHub workflow uploads it as the `upload-failure-screenshot` artifact.
 
 ## Docker
 
