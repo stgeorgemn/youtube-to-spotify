@@ -623,6 +623,7 @@ async function postEpisode(youtubeVideoInfo, options = {}) {
     let submitClicks = 0;
     let passwordOptionClicks = 0;
     let continueClicks = 0;
+    let passwordLoginRequested = false;
     let lastLogAt = 0;
 
     if (!env.SPOTIFY_EMAIL || !env.SPOTIFY_PASSWORD) {
@@ -636,10 +637,49 @@ async function postEpisode(youtubeVideoInfo, options = {}) {
       }
 
       const text = await getPageText(page);
+      const currentUrl = page.url();
 
-      if (/Incorrect username or password|Incorrect password|Wrong password|Invalid username or password/i.test(text)) {
+      // Spotify now shows a passwordless email-code login by default. The "allow_password"
+      // parameter opens the email+password form directly and avoids the code-send endpoint.
+      const isSpotifyLoginPage = /^https:\/\/accounts\.spotify\.com\/(?:[^/?#]+\/)?login(?:\?|$)/i.test(currentUrl);
+      if (isSpotifyLoginPage && !passwordLoginRequested) {
+        const passwordFieldVisible = await findVisibleSelector(page, [
+          '#password',
+          '#login-password',
+          'input[name="password"]',
+          'input[type="password"]',
+        ]);
+        if (!passwordFieldVisible) {
+          try {
+            const passwordLoginUrl = new URL(currentUrl);
+            if (!passwordLoginUrl.searchParams.has('allow_password')) {
+              passwordLoginUrl.searchParams.set('allow_password', '1');
+              passwordLoginUrl.searchParams.set('method', 'password');
+              passwordLoginRequested = true;
+              logger.info('-- Opening the Spotify password login form');
+              await page.goto(passwordLoginUrl.toString(), { waitUntil: 'domcontentloaded', timeout: 60000 });
+              await sleep(1500);
+              continue;
+            }
+          } catch (err) {
+            logger.info(`-- Could not build the Spotify password login URL: ${err.message}`);
+          }
+        }
+      }
+
+      if (
+        /Incorrect username or password|Incorrect email address or password|Incorrect email address, username or password|Incorrect password|Wrong password|Invalid username or password/i.test(
+          text
+        )
+      ) {
         throw new Error(
           'Spotify login failed: the email or password is incorrect. Check SPOTIFY_EMAIL and SPOTIFY_PASSWORD.'
+        );
+      }
+      if (/Oops! Something went wrong/i.test(text) && /accounts\.spotify\.com\//i.test(currentUrl)) {
+        throw new Error(
+          `Spotify login failed with an error on the login page. URL: ${currentUrl.split('?')[0]}. ` +
+            `Page text: ${text.replace(/\s+/g, ' ').slice(0, 300)}`
         );
       }
       const securityChallengeVisible = await safeEvaluate(page, () => {
@@ -727,6 +767,7 @@ async function postEpisode(youtubeVideoInfo, options = {}) {
         'input[type="email"]',
       ]);
       const passwordSelector = await findVisibleSelector(page, [
+        '#password',
         '#login-password',
         'input[name="password"]',
         'input[type="password"]',
