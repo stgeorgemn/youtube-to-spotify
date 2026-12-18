@@ -25,6 +25,8 @@ jobs:
           key: puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install Node dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm ci --no-audit --no-fund
 
       - name: Ensure Chrome is installed

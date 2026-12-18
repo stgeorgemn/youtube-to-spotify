@@ -72,6 +72,8 @@ jobs:
         run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
 
       - name: Install Node dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm ci --no-audit --no-fund
 
       - name: Ensure Chrome is installed
