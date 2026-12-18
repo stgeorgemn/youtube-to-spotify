@@ -4,15 +4,37 @@ on:
   push:
     branches: [main]
 
-permissions:
-  actions: write
-
 jobs:
-  dispatch:
+  config:
     runs-on: ubuntu-latest
     steps:
-      - name: Start sermon sync
+      - name: Check configuration
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh workflow run sync-sermons.yml --ref main
+          SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL }}
+          SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD }}
+          YTDLP_COOKIES: ${{ secrets.YTDLP_COOKIES }}
+          YTDLP_COOKIES_FILE: ${{ secrets.YTDLP_COOKIES_FILE }}
+          YOUTUBE_PLAYLIST_ID: ${{ vars.YOUTUBE_PLAYLIST_ID }}
+          MAX_VIDEOS_PER_RUN: ${{ vars.MAX_VIDEOS_PER_RUN }}
+          SYNC_EXISTING_VIDEOS: ${{ vars.SYNC_EXISTING_VIDEOS }}
+          SAVE_AS_DRAFT: ${{ vars.SAVE_AS_DRAFT }}
+          LOAD_THUMBNAIL: ${{ vars.LOAD_THUMBNAIL }}
+          IS_EXPLICIT: ${{ vars.IS_EXPLICIT }}
+          IS_SPONSORED: ${{ vars.IS_SPONSORED }}
+          URL_IN_DESCRIPTION: ${{ vars.URL_IN_DESCRIPTION }}
+          SET_PUBLISH_DATE: ${{ vars.SET_PUBLISH_DATE }}
+          POSTPROCESSOR_ARGS: ${{ vars.POSTPROCESSOR_ARGS }}
+          WAIT_TIMEOUT: ${{ vars.WAIT_TIMEOUT }}
+          UPLOAD_TIMEOUT: ${{ vars.UPLOAD_TIMEOUT }}
+          USER_AGENT: ${{ vars.USER_AGENT }}
+        run: |
+          for name in SPOTIFY_EMAIL SPOTIFY_PASSWORD YTDLP_COOKIES YTDLP_COOKIES_FILE; do
+            if [ -n "${!name}" ]; then
+              echo "$name: set"
+            else
+              echo "$name: missing"
+            fi
+          done
+          for name in YOUTUBE_PLAYLIST_ID MAX_VIDEOS_PER_RUN SYNC_EXISTING_VIDEOS SAVE_AS_DRAFT LOAD_THUMBNAIL IS_EXPLICIT IS_SPONSORED URL_IN_DESCRIPTION SET_PUBLISH_DATE POSTPROCESSOR_ARGS WAIT_TIMEOUT UPLOAD_TIMEOUT USER_AGENT; do
+            echo "$name: ${!name:-<empty>}"
+          done
