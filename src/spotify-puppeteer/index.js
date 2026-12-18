@@ -720,6 +720,7 @@ async function postEpisode(youtubeVideoInfo, options = {}) {
       }
 
       const usernameSelector = await findVisibleSelector(page, [
+        '#username',
         '#login-username',
         'input[name="username"]',
         'input[autocomplete="username"]',

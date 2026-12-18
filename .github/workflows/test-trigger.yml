@@ -81,7 +81,9 @@ jobs:
               console.log('[response]', response.status(), request.method(), url.split('?')[0], extra);
             });
             page.on('requestfailed', (request) => {
-              console.log('[requestfailed]', request.method(), request.url().split('?')[0], request.failure().errorText);
+              const url = request.url();
+              if (!url.includes('accounts.spotify.com') && !url.includes('creators.spotify.com')) return;
+              console.log('[requestfailed]', request.method(), url.split('?')[0], request.failure().errorText);
             });
 
             console.log('Opening login page');
@@ -122,9 +124,9 @@ jobs:
 
             console.log('BEFORE:', JSON.stringify(await describe()));
 
-            const emailSelector = (await page.$('#login-username'))
-              ? '#login-username'
-              : 'input[type="email"], input[name="username"]';
+            const emailSelector = (await page.$('#username'))
+              ? '#username'
+              : 'input[autocomplete="username"]';
             await page.click(emailSelector);
             await page.type(emailSelector, process.env.SPOTIFY_EMAIL, { delay: 40 });
             await sleep(500);
