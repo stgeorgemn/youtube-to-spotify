@@ -29,8 +29,15 @@ jobs:
 
       - name: Install Node dependencies
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          YOUTUBE_DL_SKIP_DOWNLOAD: '1'
         run: npm ci --no-audit --no-fund
+
+      - name: Download latest yt-dlp
+        run: |
+          mkdir -p node_modules/youtube-dl-exec/bin
+          curl -fsSL --retry 3 -o node_modules/youtube-dl-exec/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
+          chmod +x node_modules/youtube-dl-exec/bin/yt-dlp
+          node_modules/youtube-dl-exec/bin/yt-dlp --version
 
       - name: Ensure Chrome is installed
         run: npx puppeteer browsers install chrome
