@@ -642,8 +642,42 @@ async function postEpisode(youtubeVideoInfo, options = {}) {
           'Spotify login failed: the email or password is incorrect. Check SPOTIFY_EMAIL and SPOTIFY_PASSWORD.'
         );
       }
-      if (/Verify you are human|captcha|unusual activity/i.test(text)) {
-        throw new Error('Spotify showed a captcha or security check during login. Try again later.');
+      const securityChallengeVisible = await safeEvaluate(page, () => {
+        const pageText = document.body ? document.body.innerText : '';
+        if (
+          /Verify you are human|unusual activity|complete the security check|solve this puzzle|I.m not a robot/i.test(
+            pageText
+          )
+        ) {
+          return true;
+        }
+        const isVisible = (element) => {
+          if (!element) return false;
+          const style = window.getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return (
+            element.getClientRects().length > 0 &&
+            style.visibility !== 'hidden' &&
+            style.display !== 'none' &&
+            rect.width > 50 &&
+            rect.height > 30
+          );
+        };
+        const challengeSelectors = [
+          'iframe[src*="hcaptcha"]',
+          'iframe[src*="/recaptcha/api2/bframe"]',
+          'iframe[title*="challenge" i]',
+          '.g-recaptcha',
+          '.h-captcha',
+          '[data-testid*="captcha" i]',
+          '[id*="captcha" i]',
+        ];
+        return challengeSelectors.some((selector) =>
+          Array.from(document.querySelectorAll(selector)).some((element) => isVisible(element))
+        );
+      });
+      if (securityChallengeVisible) {
+        throw new Error(`Spotify showed a captcha or security check during login. URL: ${page.url()}`);
       }
 
       const authAcceptSelector = await findVisibleSelector(page, [
