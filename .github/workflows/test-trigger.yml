@@ -4,62 +4,15 @@ on:
   push:
     branches: [main]
 
+permissions:
+  actions: write
+
 jobs:
-  config:
+  dispatch:
     runs-on: ubuntu-latest
     steps:
-      - name: Check configuration and playlist feed
+      - name: Start draft test upload
         env:
-          SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL }}
-          SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD }}
-          YTDLP_COOKIES: ${{ secrets.YTDLP_COOKIES }}
-          YTDLP_COOKIES_FILE: ${{ secrets.YTDLP_COOKIES_FILE }}
-          YOUTUBE_PLAYLIST_ID: ${{ vars.YOUTUBE_PLAYLIST_ID }}
-          MAX_VIDEOS_PER_RUN: ${{ vars.MAX_VIDEOS_PER_RUN }}
-          SYNC_EXISTING_VIDEOS: ${{ vars.SYNC_EXISTING_VIDEOS }}
-          SAVE_AS_DRAFT: ${{ vars.SAVE_AS_DRAFT }}
-          LOAD_THUMBNAIL: ${{ vars.LOAD_THUMBNAIL }}
-          IS_EXPLICIT: ${{ vars.IS_EXPLICIT }}
-          IS_SPONSORED: ${{ vars.IS_SPONSORED }}
-          URL_IN_DESCRIPTION: ${{ vars.URL_IN_DESCRIPTION }}
-          SET_PUBLISH_DATE: ${{ vars.SET_PUBLISH_DATE }}
-          POSTPROCESSOR_ARGS: ${{ vars.POSTPROCESSOR_ARGS }}
-          WAIT_TIMEOUT: ${{ vars.WAIT_TIMEOUT }}
-          UPLOAD_TIMEOUT: ${{ vars.UPLOAD_TIMEOUT }}
-          USER_AGENT: ${{ vars.USER_AGENT }}
-        run: |
-          for name in SPOTIFY_EMAIL SPOTIFY_PASSWORD YTDLP_COOKIES YTDLP_COOKIES_FILE; do
-            if [ -n "${!name}" ]; then
-              echo "$name: set"
-            else
-              echo "$name: missing"
-            fi
-          done
-          for name in YOUTUBE_PLAYLIST_ID MAX_VIDEOS_PER_RUN SYNC_EXISTING_VIDEOS SAVE_AS_DRAFT LOAD_THUMBNAIL IS_EXPLICIT IS_SPONSORED URL_IN_DESCRIPTION SET_PUBLISH_DATE POSTPROCESSOR_ARGS WAIT_TIMEOUT UPLOAD_TIMEOUT USER_AGENT; do
-            echo "$name: ${!name:-<empty>}"
-          done
-          if [ -n "$YOUTUBE_PLAYLIST_ID" ]; then
-            python3 - <<'PY'
-          import html
-          import os
-          import re
-          import urllib.parse
-          import urllib.request
-
-          playlist = os.environ["YOUTUBE_PLAYLIST_ID"]
-          url = "https://www.youtube.com/feeds/videos.xml?playlist_id=" + urllib.parse.quote(playlist)
-          request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-          xml = urllib.request.urlopen(request, timeout=30).read().decode("utf-8")
-          entries = re.findall(r"<entry>.*?</entry>", xml, re.S)
-          print(f"Feed entries: {len(entries)}")
-          for entry in entries:
-              video_id = re.search(r"<yt:videoId>([^<]+)</yt:videoId>", entry)
-              title = re.search(r"<title>(.*?)</title>", entry, re.S)
-              published = re.search(r"<published>([^<]+)</published>", entry)
-              print(
-                  f"{video_id.group(1) if video_id else '?'} | "
-                  f"{published.group(1) if published else '?'} | "
-                  f"{html.unescape(title.group(1)) if title else '?'}"
-              )
-          PY
-          fi
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run sync-sermons.yml --ref main -F video_id=uieX0IZXIAY -F save_as_draft=true
