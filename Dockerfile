@@ -1,52 +1,82 @@
-FROM ubuntu:22.04
+# syntax=docker/dockerfile:1
 
-RUN apt-get update  \
-    && apt-get -y upgrade \
-    && apt-get install -y sudo ca-certificates curl gnupg \
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        gnupg \
+        unzip \
+        python3 \
+        ffmpeg \
+        fonts-liberation \
+        libgtk-3-0t64 \
+        libnss3 \
+        libnspr4 \
+        libatk1.0-0t64 \
+        libatk-bridge2.0-0t64 \
+        libcups2t64 \
+        libdrm2 \
+        libxkbcommon0 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxfixes3 \
+        libxrandr2 \
+        libgbm1 \
+        libasound2t64 \
+        libpango-1.0-0 \
+        libcairo2 \
+        libx11-6 \
+        libxcb1 \
+        libxext6 \
+        libxss1 \
+        libglib2.0-0t64 \
+        libdbus-1-3 \
+        libatspi2.0-0t64 \
+        libxshmfence1 \
+        libxcursor1 \
+        libxi6 \
+        libxrender1 \
+        libxtst6 \
+        libx11-xcb1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
-# install node
-RUN mkdir -p /etc/apt/keyrings
-RUN curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
-RUN echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_18.x nodistro main" | sudo tee /etc/apt/sources.list.d/nodesource.list
-RUN apt-get update && apt-get install -y nodejs  \
-    python3  \
-    libgtk2.0-0 \
-    libgbm-dev \
-    libnss3 \
-    libnss3-tools \
-    libxss1 \
-    libgtk-3-0 \
-    ffmpeg \
+# Install Node.js 22 LTS
+RUN mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+        | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
+        > /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
-# Download dependencies as a separate step to take advantage of Docker's caching.
-# Leverage a cache mount to /root/.npm to speed up subsequent builds.
-# Leverage a bind mounts to package.json and package-lock.json to avoid having to copy them
-# into this layer.
-RUN --mount=type=bind,source=package.json,target=/package.json \
-    --mount=type=bind,source=package-lock.json,target=/package-lock.json \
-    --mount=type=cache,target=/root/.npm \
-    npm ci
+# yt-dlp uses Deno as JavaScript runtime to decode YouTube signatures
+RUN curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip \
+        -o /tmp/deno.zip \
+    && unzip -q /tmp/deno.zip -d /usr/local/bin \
+    && rm /tmp/deno.zip \
+    && chmod +x /usr/local/bin/deno \
+    && deno --version
 
-RUN --mount=type=bind,source=package.json,target=/package.json \
-    --mount=type=bind,source=package-lock.json,target=/package-lock.json \
-    --mount=type=cache,target=/root/.npm \
-    npm ci
+WORKDIR /app
 
-ENV PUPPETEER_CACHE_DIR=/github/home/.cache/puppeteer
-RUN mkdir -p /github/home/.cache/puppeteer \
-    && PUPPETEER_CACHE_DIR=/github/home/.cache/puppeteer npx puppeteer browsers install chrome
+# Keep the Puppeteer browser outside /github/home, because GitHub Actions mounts a volume there at runtime
+ENV PUPPETEER_CACHE_DIR=/opt/puppeteer
+
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund \
+    && npx puppeteer browsers install chrome
 
 COPY src src
-COPY package-lock.json .
-COPY package.json .
-COPY entrypoint.sh .
-COPY episode.json .
+COPY entrypoint.sh episode.json ./
+RUN chmod +x /app/entrypoint.sh
 
-RUN chmod 777 /entrypoint.sh
-ENV LC_ALL=en_US.UTF-8
+ENV LC_ALL=C.UTF-8
 
-ENTRYPOINT [ "/entrypoint.sh" ]
+ENTRYPOINT ["/app/entrypoint.sh"]

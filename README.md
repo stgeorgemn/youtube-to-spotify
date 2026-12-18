@@ -1,318 +1,194 @@
-# Y2S = YouTube to Spotify - An automation tool to publish your podcast
+# Y2S = YouTube to Spotify
 
-![Cover image](https://raw.githubusercontent.com/schroedinger-Hat/youtube-to-anchorfm/main/assets/img/cover.png 'Cover image')
+This project uploads new videos from a YouTube playlist (for example, weekly sermons) to a Spotify for Creators / Podcasters show as podcast episodes.
 
-This action will upload an audio file from a given YouTube video automatically to your spotify account.
+It runs in GitHub Actions on a schedule, checks a YouTube playlist RSS feed, downloads the audio of new videos with yt-dlp, and publishes each episode through the Spotify for Creators web upload wizard with Puppeteer.
 
-It is very useful in a scenario where you have a YouTube account and also a podcast at Spotify through Anchor.fm.
+You can also use it to upload a single YouTube video or a local audio file (for example, a Zoom Bible study recording).
 
-In our live show ([Schrödinger Hat](https://open.spotify.com/show/7yfkQCV6hrPIqflSqJDB2P)) we had this necessity. So we built it for the open source community.
-
-Every contribution is appreciated, even just a simple feedback.
-
-Table of Contents
-=================
-
-* [YouTube to spotify - An automation tool to publish your podcast](#youtube-to-spotify---an-automation-tool-to-publish-your-podcast)
-   * [How it works](#how-it-works)
-   * [How can I run this as a GitHub action?](#how-can-i-run-this-as-a-github-action)
-   * [Environment variables](#environment-variables)
-      * [Draft Mode](#draft-mode)
-      * [Audio conversion options](#audio-conversion-options)
-      * [Explicit Mode](#explicit-mode)
-      * [Thumbnail Mode](#thumbnail-mode)
-      * [Add YouTube URL to Podcast Description](#add-youtube-url-to-podcast-description)
-      * [Set a publish date for the episode](#set-a-publish-date-for-the-episode)
-  * [Multiple shows per repository](#multiple-shows-per-repository)
-   * [How can I setup for development and use the script locally?](#how-can-i-setup-for-development-and-use-the-script-locally)
-   * [How to upload a YouTube playlist to spotify using this script?](#how-to-upload-a-youtube-playlist-to-spotify-using-this-script)
-* [License](#license)
-* [Maintainers](#maintainers)
-
+> **Note:** Spotify has no public upload API for podcasters, so this project drives the Spotify for Creators website in a headless browser. Spotify changes its website from time to time, and the login flow can ask for extra verification. If the upload fails, download the `upload-failure-screenshot` artifact from the failed workflow run and check the Troubleshooting section.
 
 ## How it works
 
-The action will start every time you push a change on the `episode.json` file. Into this file you need to specify the YouTube id of your video.
+The included workflow is `.github/workflows/sync-sermons.yml`.
 
-The action uses a docker image built over Ubuntu. It takes some time to setup the environment before running the script.
+1. It runs every 4 hours (`cron: '17 */4 * * *'`), when `episode.json` changes on `main`, or when you start it manually with **Run workflow**.
+2. It reads the public RSS feed of the playlist (`YOUTUBE_PLAYLIST_ID`). No YouTube API key is needed.
+3. It compares the videos in the feed with `state.json`, which remembers which videos were already handled.
+4. For each new video (oldest first, up to `MAX_VIDEOS_PER_RUN`, default 3):
+   - downloads the audio with yt-dlp (and the thumbnail when `LOAD_THUMBNAIL` is on),
+   - fills the Spotify upload wizard (title, description, options, draft/publish/schedule),
+   - saves the video in `state.json` immediately after a successful upload.
+5. The workflow commits the updated `state.json` back to the repository, so the same video is not uploaded twice.
+6. If a run fails halfway (for example, on the second of three videos), the next run continues with the videos that are not in `state.json` yet.
 
-**NOTE**: For the script to run successfully it is necessary for there to be at least one episode manually published on spotify, as the steps to publish on a brand new spotify account are different, and the automation will break.
+**First run:** the first successful playlist run adds all videos that are currently in the playlist to `state.json` as "seen" and uploads nothing. This prevents a new setup from publishing your whole back catalogue at once. From then on, every new video in the playlist is uploaded automatically. To upload the current videos too, start the workflow manually with **sync_existing** checked (or set the repository variable `SYNC_EXISTING_VIDEOS` to `true` for one run).
 
-## How can I run this as a GitHub action?
+The playlist RSS feed returns the latest videos (usually up to 15). If you add more than that between two runs, the oldest ones can drop out of the feed. Run more often or use **Run workflow** with a specific `video_id` for such videos.
 
-You can use the latest version of this action from the [GitHub Actions marketplace](https://github.com/marketplace/actions/upload-episode-from-youtube-to-spotify).
+## Setup on GitHub
 
-In the repository root directory add a `episode.json` file containing your YouTube video id, e.g.:
+1. Use this repository as your own (fork it or copy it). The workflow runs from your repository and uses your repository's secrets and variables.
+2. Open **Settings -> Secrets and variables -> Actions**.
+3. Under **Secrets**, add:
+   - `SPOTIFY_EMAIL`: the email address of your Spotify account.
+   - `SPOTIFY_PASSWORD`: the password of your Spotify account.
+   - `YTDLP_COOKIES` (recommended, see below): YouTube cookies, so YouTube does not block the download with "Sign in to confirm you're not a bot".
+4. Under **Variables**, add:
+   - `YOUTUBE_PLAYLIST_ID`: the playlist ID. In a playlist URL like `https://www.youtube.com/playlist?list=PLxxxxxxxx`, the ID is the value after `list=`.
+5. Optional: add more **Variables** from the table below.
+6. Go to **Actions -> Sync YouTube sermons to Spotify -> Run workflow**. For the first run, check `dry_run` to test, or just run it to seed `state.json`.
+7. Make sure workflow permissions allow writes: **Settings -> Actions -> General -> Workflow permissions -> Read and write permissions** (the workflow also requests `contents: write`).
 
-```json
-{
-  "id": "nHCXZC2InAA"
-}
-```
+After the first run, review `state.json` in the repository. It should contain the current playlist videos with `"seeded": true` and no `uploadedAt` value. The next new video added to the playlist will be uploaded on the next scheduled run.
 
-Then create a GitHub action in the `.github/workflows` directory with this yaml:
+### YouTube cookies (important)
 
-```yaml
-name: 'Upload Episode from YouTube To Spotify'
-
-on:
-  push:
-    paths:
-      - episode.json
-    branches: [main]
-
-jobs:
-  upload_episode:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v2
-      - name: Upload Episode from YouTube To Spotify
-        uses: Schroedinger-Hat/youtube-to-spotify@v2.6.0
-        env:
-          SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL }}
-          SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD }}
-          EPISODE_PATH: /github/workspace
-```
-
-**NOTE**: you need to [set up the secrets](https://docs.github.com/en/free-pro-team@latest/actions/reference/encrypted-secrets#creating-encrypted-secrets-for-a-repository) for _SPOTIFY_EMAIL_ and _SPOTIFY_PASSWORD_. This environment variables are mandatory as they specify the sign in account. 
-
-**NOTE**: Since [PR#127](https://github.com/Schroedinger-Hat/youtube-to-anchorfm/issues/127) the project remove any reference to Anchor.fm due to the Spotify acquisition of the company (you can read more [here](https://medium.com/anchor/anchor-is-joining-spotify-70356e3ac23f)).
-
-## Environment variables
-
-### Login Type
-
-Setting the `SPOTIFY_LOGIN` to true makes the script login with the old spotify login type. Instead setting it to false makes the script login with the spotify account. By default the value is true.
-
-```yaml
-env:
-  SPOTIFY_LOGIN: true
-```
-
-### Draft Mode
-
-By setting the `SAVE_AS_DRAFT`, the new episode will be published as a draft. This can be useful if you need someone else's
-approval before actual publication.
-
-```yaml
-env:
-  SAVE_AS_DRAFT: true
-```
-
-### Audio conversion options
-
-ffmpeg is used to convert the video to MP3. It's possible to pass arguments to ffmpeg with `POSTPROCESSOR_ARGS` environment
-variable.
-
-See `-postprocessor-args` syntax and options on https://github.com/yt-dlp/yt-dlp#post-processing-options.
-
-The example below convert the video to mono audio.
-
-```yaml
-env:
-  POSTPROCESSOR_ARGS: 'ExtractAudio+ffmpeg:-ac 1'
-```
-
-To convert to mono audio, remove initial silence and apply fade-in:
-
-```yaml
-# remove initial silence quieter than -50dB
-env:
-  POSTPROCESSOR_ARGS: "ExtractAudio+ffmpeg:-ac 1 -af silenceremove=1:0:-50dB,afade=t=in:d=5"
-```
-
-### Explicit Mode
-
-By setting the `IS_EXPLICIT`, the new episode will be marked as explicit.
-
-```yaml
-env:
-  IS_EXPLICIT: true
-```
-
-### Sponsored Content
-
-By setting `IS_SPONSORED`, the new episode will be marked as having promotional content (sponsored).
-Default is `false`.
-
-```yaml
-env:
-  IS_SPONSORED: true
-```
-
-### Thumbnail Mode
-
-By setting the `LOAD_THUMBNAIL`, the new episode will include the video thumbnail as the episode art.
-
-```yaml
-env:
-  LOAD_THUMBNAIL: true
-```
-
-### Add YouTube URL to Podcast Description
-
-By setting the `URL_IN_DESCRIPTION`, the Podcast description will include the YouTube URL on a new line at the end of the description.
-It is recommended to set it, for if the YouTube video has no description it will fail to save the new episode. Setting it to true guarantees to always have a description.
-
-```yaml
-env:
-  URL_IN_DESCRIPTION: true
-```
-
-### Set a publish date for the episode
-
-By setting `SET_PUBLISH_DATE`, the new episode can be scheduled for publishing the episode on the date that the YouTube video is uploaded. Please note that the scheduling will work if `SAVE_AS_DRAFT` is not set, because spotify doesn't store publish date for draft episodes.
-If `SET_PUBLISH_DATE` is not set, then spotify will choose the current date for publishing.
-
-```yaml
-env:
-  SET_PUBLISH_DATE: true
-```
-
-### Set user agent
-
-We allow setting the user agent with the environment variable `USER_AGENT`.
-
-You can use a browser of your choice to open `https://httpbin.io/user-agent` and view its user agent, then copy that value to set the
-environment variable `USER_AGENT`.
-
-Motivation: the reason we set user agent is to avoid sites to detect that automation is used, for example,
-Spotify might sometimes show different page for login with the default user agent for headless puppeteer. Although we
-are not sure if this contributes to making spotify show a different page for login, we allow setting the `USER_AGENT`.
-
-The default user agent used when puppeteer is launched in a headless mode looks something like:
-
-`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36`
-
-If the `USER_AGENT` is not set, the default user agent specified by puppeteer is used.
-
-## Multiple shows per repository
-
-It is possible to use a single repository to maintain several shows.
-
-You'll need an episode config per show.
-
-As an example, suppose you have two shows, you called "Great News" and another "Sad News".
-
-You repository will look like this:
+YouTube now blocks many downloads from GitHub Actions and other servers with:
 
 ```
-.github/
-├─ workflows/
-│  ├─ great-news.yaml
-│  ├─ sad-news.yaml
-great-news.json
-sad-news.json
+ERROR: [youtube] ...: Sign in to confirm you're not a bot
 ```
 
-In `great-news.json` and `sad-news.json`, you have:
-```json
-{
-  "id": "episode_video_id"
-}
-```
+To fix this, export cookies from a browser where you are signed in to YouTube:
 
-In `great-news.yaml` and `sad-news.yaml`:
-```yaml
-name: 'Great News Upload Action'
-on:
-  push:
-    paths:
-    ## only updates to this file trigger this action
-      - great-news.json   # or sad-news.json
-jobs:
-  upload_episode:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v2
-      - name: Upload Episode from YouTube To Spotify
-        uses: Schrodinger-Hat/youtube-to-spotify@v2.6.0
-        env:
-          SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL_GREATNEWS }}  # OR secrets.SPOTIFY_EMAIL_SADNEWS
-          SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD_GREATNEWS }}  # OR secrets.SPOTIFY_PASSWORD_SADNEWS
-          EPISODE_PATH: /github/workspace/
-          EPISODE_FILE: great-news.json
-          # (…) Other configs as needed
-```
+1. Install a cookies exporter extension (for example, "Get cookies.txt LOCALLY" for Chrome/Firefox).
+2. Open `https://www.youtube.com` while signed in and export cookies in Netscape `cookies.txt` format.
+3. Copy the whole content of the file into the `YTDLP_COOKIES` secret. Base64 of the same text also works.
+4. Do not commit cookies to the repository. They are secrets and give access to your YouTube session.
 
-## How can I setup for development and use the script locally?
+Cookies can expire or be revoked. If downloads start failing with the bot check again, export fresh cookies and update the secret. A signed-out browser cookie export (`CONSENT` and similar) usually does not pass the check; use an account you are comfortable using from the runner. Using cookies may violate YouTube's Terms of Service, so decide for yourself. As an alternative, avoid YouTube's bot check by downloading the audio on your own computer and uploading it as a local audio file, or by passing a direct audio URL in a custom step.
 
-To run the script locally, you need `python3` and `ffmpeg` to be available in `PATH` which are used by the npm dependency `youtube-dl-exec`.
+### Repository variables and secrets
 
-Clone the repository and run `npm ci` to install the exact dependencies that are specified in `package-lock.json`.
+Set these as **Variables** unless marked as a secret. All are optional except `YOUTUBE_PLAYLIST_ID`.
 
-After that, you can edit `episode.json` that is located at the root of this repository.
-It is recommended to specify the id of a short YouTube video in `episode.json` for testing.
+| Name | Default | Description |
+| --- | --- | --- |
+| `YOUTUBE_PLAYLIST_ID` | none | Playlist to watch. Required for scheduled sync. |
+| `MAX_VIDEOS_PER_RUN` | `3` | Maximum number of new videos to upload in one run. |
+| `SYNC_EXISTING_VIDEOS` | `false` | If `true` on first run, upload videos already in the playlist instead of only seeding state. |
+| `SAVE_AS_DRAFT` | `false` | Save the episode as a draft instead of publishing it. |
+| `LOAD_THUMBNAIL` | `false` | Download the YouTube thumbnail and set it as episode art. |
+| `IS_EXPLICIT` | `false` | Mark the episode as explicit. |
+| `IS_SPONSORED` | `false` | Mark the episode as containing promotional/sponsored content. |
+| `URL_IN_DESCRIPTION` | `false` | Add the YouTube URL at the end of the description. |
+| `SET_PUBLISH_DATE` | `false` | Schedule the episode for the YouTube upload date instead of publishing now. Does not apply to drafts. |
+| `POSTPROCESSOR_ARGS` | empty | Extra ffmpeg arguments for yt-dlp. Example: `ExtractAudio+ffmpeg:-ac 1` converts to mono. |
+| `WAIT_TIMEOUT` | `60000` | Milliseconds to wait for Spotify page elements. |
+| `UPLOAD_TIMEOUT` | `900000` | Milliseconds to wait for the audio upload to finish (default 15 minutes). |
+| `USER_AGENT` | Chrome 137 UA | Browser user agent used by Puppeteer. |
 
-Then, make sure to setup your `.env` file in the root of this repository so you can put
-the environment variables that you normally specify in the GitHub action YAML file.
+Secrets:
 
-To do that, you can copy `.env.sample` into a file with name `.env`.
+| Name | Description |
+| --- | --- |
+| `SPOTIFY_EMAIL` | Spotify account email. Required to publish. |
+| `SPOTIFY_PASSWORD` | Spotify account password. Required to publish. |
+| `YTDLP_COOKIES` | Netscape-format YouTube cookies (or base64 of them). Strongly recommended. |
+| `YTDLP_COOKIES_FILE` | Path to a cookie file on the runner (local use mostly). |
 
-Make sure to specify the mandatory environment variables for logging in to spotify,
-`SPOTIFY_EMAIL` and `SPOTIFY_PASSWORD`.
+You can also set these in a local `.env` file (see `.env.sample`).
 
-If needed we can set the `SPOTIFY_EMAIL` and `SPOTIFY_PASSWORD` too, so they will be used to login with the new login type after changing `SPOTIFY_LOGIN` to false.
+## Manual workflow runs
 
-Finally, you can do `npm start` to execute the script.
+Open **Actions -> Sync YouTube sermons to Spotify -> Run workflow**:
 
-## How to upload a YouTube playlist to spotify using this script?
+- `dry_run`: show which videos would be uploaded, without downloading or uploading anything. Use this to test the playlist and state setup.
+- `video_id`: upload one specific YouTube video by ID and skip the playlist check. This works even without `YOUTUBE_PLAYLIST_ID`. It also marks that video in `state.json`, so the scheduled sync will not upload it again.
+- `playlist_id`: check a different playlist for this run only.
+- `sync_existing`: on a fresh state, upload all current playlist videos instead of only recording them. This uploads the whole playlist (limited by `MAX_VIDEOS_PER_RUN` per run), oldest first.
 
-⚠ WARNING: This Potentially violates GitHub's Terms of service ⚠
+You can also trigger a single upload by changing `episode.json` (`{"id": "YOUTUBE_VIDEO_ID"}`) and pushing it to `main`. The push trigger only looks at `episode.json`.
 
-> In particular, any repositories that use GitHub Actions or similar 3rd party services solely to interact with 3rd party websites, to engage in incentivized activities, or for general computing purposes may fall foul of the [GitHub Additional Product Terms (Actions)](https://docs.github.com/github/site-policy/github-terms-for-additional-products-and-features#actions), or the [GitHub Acceptable Use Policies](https://docs.github.com/github/site-policy/github-acceptable-use-policies).
-> Actions should not be used for any activity unrelated to the production, testing, deployment, or publication of the software project associated with the repository where GitHub Actions are used.
+## Uploading a local audio file (Zoom recordings)
 
-Currently, you can process a full playlist (one way only) with
+The tool can upload an audio file directly instead of a YouTube video. Run it locally (not through the scheduled workflow):
 
 ```bash
-curl https://scc-youtube.vercel.app/playlist-items/PLoXdlLuaGN8ShASxcE2A4YuSto3AblDmX \
-    | jq '.[].contentDetails.videoId' -r \
-    | tac \
-    | xargs -I% bash -c "jo id='%' > episode.json && git commit -am % && git push"
+UPLOAD_AUDIO_FILE=/path/to/zoom-recording.mp3 \
+EPISODE_TITLE="Bible study - John 3" \
+EPISODE_DESCRIPTION="Recording of our Zoom Bible study." \
+SPOTIFY_EMAIL="you@example.com" \
+SPOTIFY_PASSWORD="your-password" \
+npm start
 ```
 
-`https://scc-youtube.vercel.app/playlist-items` is from https://github.com/ThatGuySam/youtube-json-server
+- `EPISODE_TITLE` is optional; it defaults to the file name without extension.
+- `EPISODE_DESCRIPTION` is optional.
+- `DRY_RUN=true` only checks the file and prints what would happen.
+- `SAVE_AS_DRAFT=true`, `LOAD_THUMBNAIL`, `IS_EXPLICIT`, `IS_SPONSORED` and the other options above also apply.
+- For a thumbnail, set `THUMBNAIL_FILE_TEMPLATE` / `THUMBNAIL_FILE_FORMAT` so that `thumbnail.jpg` exists in the working directory and set `LOAD_THUMBNAIL=true`.
 
-`jo` is a json generator https://github.com/jpmens/jo
+Do not put your password into shared shell history on a shared machine; use a local `.env` file instead.
 
-`tac` is a command present in most Linux distributions and on mac with brew install coreutils. Its from reversing the list from older to newer. Remove if you want to upload in the order presented on YouTube.
+## Local development
 
-`jq` is a json processor https://stedolan.github.io/jq/
+Requirements:
 
-This must be run on the folder where your episode.json is.
+- Node.js 22 (Node 18+ may work, Node 22 is tested in the workflow and Docker image)
+- Python 3.11+ (yt-dlp is a Python zipapp on Linux)
+- `ffmpeg` in `PATH`
+- Deno in `PATH` (yt-dlp uses it as the JavaScript runtime for YouTube)
+- Chrome for Puppeteer
+
+```bash
+npm ci
+npx puppeteer browsers install chrome
+cp .env.sample .env
+# edit .env with your credentials and playlist ID or UPLOAD_AUDIO_FILE
+npm test
+npm start
+```
+
+`npm ci` also downloads Chrome for Puppeteer by default. If you use your own Chrome/Chromium, set `PUPPETEER_EXECUTABLE_PATH`.
+
+## Editing files and testing the workflow
+
+- `DRY_RUN=true YOUTUBE_PLAYLIST_ID=PL... STATE_FILE=/tmp/state.json npm start` checks the playlist feed and state logic without downloading or logging in to Spotify.
+- `episode.json` at the repository root is used in single-video mode when `EPISODE_ID` and `YOUTUBE_PLAYLIST_ID` are not set. `EPISODE_PATH` (default `.`) and `EPISODE_FILE` (default `episode.json`) can point somewhere else.
+- `STATE_FILE` (default `state.json`) is resolved relative to `EPISODE_PATH` when it is not an absolute path.
+- Logs are written to `logs/` in the working directory. On upload failure, a screenshot is saved to `logs/screenshot.png` and printed to the logs as base64. The GitHub workflow uploads it as the `upload-failure-screenshot` artifact.
+
+## Docker
+
+The Dockerfile is based on Ubuntu 24.04 with Node.js 22, Python 3.12, ffmpeg, Deno and Chrome in `/opt/puppeteer`. It supports mounting or copying `episode.json` and `state.json` and running with environment variables:
+
+```bash
+docker build -t youtube-to-spotify .
+docker run --rm \
+  -e SPOTIFY_EMAIL=you@example.com \
+  -e SPOTIFY_PASSWORD=your-password \
+  -e YOUTUBE_PLAYLIST_ID=PLxxxxxxxx \
+  -e STATE_FILE=/data/state.json \
+  -v "$PWD/data:/data" \
+  youtube-to-spotify
+```
+
+`/app/entrypoint.sh` runs `node /app/src/index.js`.
+
+## Troubleshooting
+
+- **"YouTube asked for sign-in (bot check)"**: add fresh cookies to `YTDLP_COOKIES` (see above), or upload a local audio file instead.
+- **Chrome or browser launch errors**: run `npx puppeteer browsers install chrome` and make sure the Chrome system libraries are installed (the Dockerfile lists them). In GitHub Actions, the browser cache is stored in `~/.cache/puppeteer` and restored between runs.
+- **Login fails or asks for a code**: Spotify may ask for a 6-digit email code or a "Log in with a password" step on new devices. The script clicks "Log in with a password" when Spotify offers it. If Spotify still requires a 6-digit email code, the run stops with an error because the script cannot read your email. Sign in once in a normal browser to verify the device, or check the `upload-failure-screenshot` artifact and the logs.
+- **Upload timed out**: increase `UPLOAD_TIMEOUT` for long videos, or `WAIT_TIMEOUT` for slow pages.
+- **A video was uploaded but `state.json` was not committed**: the next run can upload it again. Check that the workflow has `contents: write` permission and that branch protection allows `github-actions[bot]` to push. If you need to fix the state by hand, add the video ID under `uploaded` in `state.json` and commit.
+- **Wrong video uploaded twice / want to retry a video**: remove its entry from `uploaded` in `state.json`, commit, then run the workflow with `video_id` or wait for the next sync.
+- **"No playlist configured"**: add the `YOUTUBE_PLAYLIST_ID` repository variable (under Variables, not Secrets).
+- **No new videos found, but a video is on the playlist**: YouTube's playlist feed shows the latest ~15 entries and updates with a delay; check that the video is public (not private/unlisted) and appears in the playlist feed, or use **Run workflow** with `video_id`.
+
+## Limitations
+
+- Spotify for Creators has no public upload API, so this tool automates the web interface. Spotify can change selectors or add login checks at any time.
+- The tool does not bypass two-factor authentication or email verification codes. If Spotify requires a 6-digit email code, the upload fails with an error.
+- Only public playlist entries appear in the RSS feed. Unlisted videos need a `video_id` run.
+- Please respect GitHub's Terms of Service and YouTube's Terms of Service when using scheduled workflows and cookies.
 
 ## License
 
 MIT
 
-## Maintainers
+## Credits
 
-<div align="center">
-  <table>
-    <tr>
-      <td align="center">
-        <a href="https://github.com/TheJoin95">
-          <img src="https://github.com/TheJoin95.png" width="100px;" alt="Miki Lombardi"/>
-          <br />
-          <sub>
-            <b>Miki Lombardi</b>
-          </sub>
-        </a>
-        <br />
-        <span>💻 Maintainer</span>
-      </td>
-      <td align="center">
-        <a href="https://github.com/matevskial">
-          <img src="https://github.com/matevskial.png" width="100px;" alt="Aleksandar Matevski"/>
-          <br />
-          <sub>
-            <b>Aleksandar Matevski</b>
-          </sub>
-        </a>
-        <br />
-        <span>💻 Maintainer</span>
-      </td>
-    </tr>
-  </table>
-</div>
+This repository is based on [youtube-to-spotify](https://github.com/Schroedinger-Hat/youtube-to-spotify) by Schrödinger Hat and contributors, originally created to publish YouTube videos as Spotify podcast episodes.

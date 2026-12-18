@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const log4js = require('log4js');
 const path = require('node:path');
 
@@ -5,6 +6,7 @@ const LOGS_LOCATION = './logs';
 const LOG_FILE = 'logs.log';
 
 function configureLogger() {
+  fs.mkdirSync(LOGS_LOCATION, { recursive: true });
   log4js.configure({
     appenders: {
       stdout: { type: 'stdout', layout: { type: 'dummy' } },

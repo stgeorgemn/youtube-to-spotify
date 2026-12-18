@@ -1,13 +1,23 @@
-const fs = require('fs');
+const fs = require('node:fs');
+const path = require('node:path');
 const dotenv = require('dotenv');
 
 const defaultValues = {
+  EPISODE_ID: '',
   EPISODE_PATH: '.',
   EPISODE_FILE: 'episode.json',
-  SPOTIFY_LOGIN: true,
+  YOUTUBE_PLAYLIST_ID: '',
+  STATE_FILE: 'state.json',
+  MAX_VIDEOS_PER_RUN: 3,
+  SYNC_EXISTING_VIDEOS: false,
+  DRY_RUN: false,
+  UPLOAD_AUDIO_FILE: '',
+  EPISODE_TITLE: '',
+  EPISODE_DESCRIPTION: '',
   SPOTIFY_EMAIL: '',
   SPOTIFY_PASSWORD: '',
-  UPLOAD_TIMEOUT: 60 * 5 * 1000,
+  UPLOAD_TIMEOUT: 15 * 60 * 1000,
+  WAIT_TIMEOUT: 60 * 1000,
   SAVE_AS_DRAFT: false,
   LOAD_THUMBNAIL: false,
   IS_EXPLICIT: false,
@@ -20,8 +30,11 @@ const defaultValues = {
   THUMBNAIL_FILE_FORMAT: 'jpg',
   THUMBNAIL_FILE_TEMPLATE: 'thumbnail.%(ext)s',
   PUPPETEER_HEADLESS: true,
+  PUPPETEER_EXECUTABLE_PATH: '',
   // NOTE: The user agent should probably be updated regularly, for example when updating puppeteer version
   USER_AGENT: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  YTDLP_COOKIES: '',
+  YTDLP_COOKIES_FILE: '',
 };
 
 const dotEnvVariables = parseDotEnvVariables();
@@ -36,43 +49,74 @@ function parseDotEnvVariables() {
 }
 
 function getEnvironmentVariable(environmentVariableName) {
-  return (
-    process.env[environmentVariableName] ||
-    dotEnvVariables[environmentVariableName] ||
-    defaultValues[environmentVariableName]
-  );
+  const processValue = process.env[environmentVariableName];
+  if (processValue !== undefined && processValue !== '') {
+    return processValue;
+  }
+  const dotEnvValue = dotEnvVariables[environmentVariableName];
+  if (dotEnvValue !== undefined && dotEnvValue !== '') {
+    return dotEnvValue;
+  }
+  return defaultValues[environmentVariableName];
 }
 
-function getDotEnvironmentVariable(environmentVariableName) {
-  return dotEnvVariables[environmentVariableName] || defaultValues[environmentVariableName];
+function getBoolean(value) {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    return value !== 0;
+  }
+  if (typeof value === 'string') {
+    return ['false', '0', 'no', 'off', ''].indexOf(value.trim().toLowerCase()) === -1;
+  }
+  return Boolean(value);
+}
+
+function getNumber(value, fallback) {
+  const parsed = Number(value);
+  if (Number.isNaN(parsed)) {
+    return fallback;
+  }
+  return parsed;
 }
 
 function getTemplatedFileName(fileTemplate, fileFormat) {
   return fileTemplate.replace('%(ext)s', fileFormat);
 }
 
-function getBoolean(value) {
-  if (typeof value === 'string') {
-    return value.toLowerCase() !== 'false';
+function resolveStateFilePath(episodeDirectory, stateFileSetting) {
+  if (path.isAbsolute(stateFileSetting)) {
+    return stateFileSetting;
   }
-  return !!value;
+  return path.join(episodeDirectory, stateFileSetting);
 }
 
-function getCompleteEpisodePath() {
-  const episodePath = getEnvironmentVariable('EPISODE_PATH');
-  const episodeFile = getEnvironmentVariable('EPISODE_FILE');
-  return `${episodePath}/${episodeFile}`;
-}
+const episodeDirectory = getEnvironmentVariable('EPISODE_PATH');
+const episodeFile = getEnvironmentVariable('EPISODE_FILE');
+const stateFileSetting = getEnvironmentVariable('STATE_FILE');
+const audioFileTemplate = getEnvironmentVariable('AUDIO_FILE_TEMPLATE');
+const audioFileFormat = getEnvironmentVariable('AUDIO_FILE_FORMAT');
+const thumbnailFileTemplate = getEnvironmentVariable('THUMBNAIL_FILE_TEMPLATE');
+const thumbnailFileFormat = getEnvironmentVariable('THUMBNAIL_FILE_FORMAT');
 
 module.exports = {
   EPISODE_ID: getEnvironmentVariable('EPISODE_ID'),
-  EPISODE_PATH: getCompleteEpisodePath(),
-  SPOTIFY_LOGIN: getBoolean(getEnvironmentVariable('SPOTIFY_LOGIN')),
+  EPISODE_PATH: episodeDirectory,
+  EPISODE_FILE: episodeFile,
+  EPISODE_FILE_PATH: path.join(episodeDirectory, episodeFile),
+  YOUTUBE_PLAYLIST_ID: getEnvironmentVariable('YOUTUBE_PLAYLIST_ID'),
+  STATE_FILE: resolveStateFilePath(episodeDirectory, stateFileSetting),
+  MAX_VIDEOS_PER_RUN: getNumber(getEnvironmentVariable('MAX_VIDEOS_PER_RUN'), defaultValues.MAX_VIDEOS_PER_RUN),
+  SYNC_EXISTING_VIDEOS: getBoolean(getEnvironmentVariable('SYNC_EXISTING_VIDEOS')),
+  DRY_RUN: getBoolean(getEnvironmentVariable('DRY_RUN')),
+  UPLOAD_AUDIO_FILE: getEnvironmentVariable('UPLOAD_AUDIO_FILE'),
+  EPISODE_TITLE: getEnvironmentVariable('EPISODE_TITLE'),
+  EPISODE_DESCRIPTION: getEnvironmentVariable('EPISODE_DESCRIPTION'),
   SPOTIFY_EMAIL: getEnvironmentVariable('SPOTIFY_EMAIL'),
   SPOTIFY_PASSWORD: getEnvironmentVariable('SPOTIFY_PASSWORD'),
-  SPOTIFY_EMAIL: getEnvironmentVariable('SPOTIFY_EMAIL'),
-  SPOTIFY_PASSWORD: getEnvironmentVariable('SPOTIFY_PASSWORD'),
-  UPLOAD_TIMEOUT: getEnvironmentVariable('UPLOAD_TIMEOUT'),
+  UPLOAD_TIMEOUT: getNumber(getEnvironmentVariable('UPLOAD_TIMEOUT'), defaultValues.UPLOAD_TIMEOUT),
+  WAIT_TIMEOUT: getNumber(getEnvironmentVariable('WAIT_TIMEOUT'), defaultValues.WAIT_TIMEOUT),
   SAVE_AS_DRAFT: getBoolean(getEnvironmentVariable('SAVE_AS_DRAFT')),
   LOAD_THUMBNAIL: getBoolean(getEnvironmentVariable('LOAD_THUMBNAIL')),
   IS_EXPLICIT: getBoolean(getEnvironmentVariable('IS_EXPLICIT')),
@@ -80,18 +124,15 @@ module.exports = {
   URL_IN_DESCRIPTION: getBoolean(getEnvironmentVariable('URL_IN_DESCRIPTION')),
   POSTPROCESSOR_ARGS: getEnvironmentVariable('POSTPROCESSOR_ARGS'),
   SET_PUBLISH_DATE: getBoolean(getEnvironmentVariable('SET_PUBLISH_DATE')),
-  AUDIO_FILE_FORMAT: getDotEnvironmentVariable('AUDIO_FILE_FORMAT'),
-  AUDIO_FILE_TEMPLATE: getDotEnvironmentVariable('AUDIO_FILE_TEMPLATE'),
-  THUMBNAIL_FILE_FORMAT: getDotEnvironmentVariable('THUMBNAIL_FILE_FORMAT'),
-  THUMBNAIL_FILE_TEMPLATE: getDotEnvironmentVariable('THUMBNAIL_FILE_TEMPLATE'),
-  AUDIO_FILE: getTemplatedFileName(
-    getDotEnvironmentVariable('AUDIO_FILE_TEMPLATE'),
-    getDotEnvironmentVariable('AUDIO_FILE_FORMAT')
-  ),
-  THUMBNAIL_FILE: getTemplatedFileName(
-    getDotEnvironmentVariable('THUMBNAIL_FILE_TEMPLATE'),
-    getDotEnvironmentVariable('THUMBNAIL_FILE_FORMAT')
-  ),
-  PUPPETEER_HEADLESS: getBoolean(getDotEnvironmentVariable('PUPPETEER_HEADLESS')),
-  USER_AGENT: getDotEnvironmentVariable('USER_AGENT'),
+  AUDIO_FILE_FORMAT: audioFileFormat,
+  AUDIO_FILE_TEMPLATE: audioFileTemplate,
+  THUMBNAIL_FILE_FORMAT: thumbnailFileFormat,
+  THUMBNAIL_FILE_TEMPLATE: thumbnailFileTemplate,
+  AUDIO_FILE: getTemplatedFileName(audioFileTemplate, audioFileFormat),
+  THUMBNAIL_FILE: getTemplatedFileName(thumbnailFileTemplate, thumbnailFileFormat),
+  PUPPETEER_HEADLESS: getBoolean(getEnvironmentVariable('PUPPETEER_HEADLESS')),
+  PUPPETEER_EXECUTABLE_PATH: getEnvironmentVariable('PUPPETEER_EXECUTABLE_PATH'),
+  USER_AGENT: getEnvironmentVariable('USER_AGENT'),
+  YTDLP_COOKIES: getEnvironmentVariable('YTDLP_COOKIES'),
+  YTDLP_COOKIES_FILE: getEnvironmentVariable('YTDLP_COOKIES_FILE'),
 };

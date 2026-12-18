@@ -49,24 +49,36 @@ const monthsAsNumber = {
   jul: '07',
   aug: '08',
   sep: '09',
+  sept: '09',
   oct: '10',
   nov: '11',
   dec: '12',
 };
 
 function getMonthAsNumber(month) {
-  return monthsAsNumber[month.toLowerCase()];
+  return monthsAsNumber[String(month).toLowerCase()];
 }
 
 /**
- * Parses dates of the form `20231022`(year 2023, month 10(October), day 22)
+ * Parses dates of the form `20231022` (year 2023, month 10 (October), day 22)
+ * or ISO dates such as `2026-12-18T14:31:35+00:00`.
  * @param date
  * @returns {{month: *, year: string, monthAsNumber: string, monthAsFullWord: *, day: string}}
  */
 function parseDate(date) {
-  const year = date.substring(0, 4);
-  const month = date.substring(4, 6);
-  const day = date.substring(6, 8);
+  const value = String(date || '').trim();
+  let year;
+  let month;
+  let day;
+
+  const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    [, year, month, day] = isoMatch;
+  } else {
+    year = value.substring(0, 4);
+    month = value.substring(4, 6);
+    day = value.substring(6, 8);
+  }
 
   return { year, month: monthsAsWord[month], monthAsNumber: month, monthAsFullWord: monthsAsFullWord[month], day };
 }
@@ -77,7 +89,7 @@ function getMonthAsFullWord(monthAsNumber) {
 
 /**
  * Compare dates of the form 'October 2023'
- * Example: if date1 is 'October 2023' and date2 is 'December 2023' the function will return 0
+ * Example: if date1 is 'October 2023' and date2 is 'December 2023' the function will return -1
  * @param date1
  * @param date2
  * @return -1 if date1 is before date2, 0 if date1 is equal to date2, 1 if date1 is after date2
@@ -106,8 +118,30 @@ function getDateAsNumber(date) {
   return parseInt(`${year}${monthAsNumber}`, 10);
 }
 
+/**
+ * Converts a parsed date ({ year, monthAsNumber, day }) or upload_date string to a local Date at noon.
+ * Returns null when the date is invalid.
+ */
+function toLocalDate(parsedDate) {
+  if (!parsedDate || !parsedDate.year || !parsedDate.monthAsNumber || !parsedDate.day) {
+    return null;
+  }
+  const year = Number(parsedDate.year);
+  const month = Number(parsedDate.monthAsNumber);
+  const day = Number(parsedDate.day);
+  if (!year || !month || !day) {
+    return null;
+  }
+  const date = new Date(year, month - 1, day, 12, 0, 0, 0);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date;
+}
+
 module.exports = {
   parseDate,
   getMonthAsFullWord,
   compareDates,
+  toLocalDate,
 };

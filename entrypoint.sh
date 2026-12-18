@@ -1,3 +1,3 @@
-#!/bin/sh -l
+#!/bin/sh
 
-npm start
+exec node /app/src/index.js

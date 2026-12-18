@@ -1,0 +1,138 @@
+name: Sync YouTube sermons to Spotify
+
+on:
+  schedule:
+    # Check the playlist every 4 hours. GitHub may delay scheduled runs during busy periods.
+    - cron: '17 */4 * * *'
+  push:
+    paths:
+      - episode.json
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: 'Upload one specific YouTube video ID now (skips playlist sync)'
+        required: false
+        default: ''
+        type: string
+      playlist_id:
+        description: 'YouTube playlist ID (defaults to the YOUTUBE_PLAYLIST_ID repository variable)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Only show what would be uploaded, without uploading anything'
+        required: false
+        default: false
+        type: boolean
+      sync_existing:
+        description: 'Also upload videos that were already in the playlist on first run'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: youtube-to-spotify
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Set up Deno for yt-dlp
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Restore Puppeteer browser cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/puppeteer
+          key: puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Ensure ffmpeg is available
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure Chrome is installed
+        run: npx puppeteer browsers install chrome
+
+      - name: Check playlist configuration
+        if: github.event_name != 'push' && inputs.video_id == ''
+        env:
+          PLAYLIST_ID: ${{ inputs.playlist_id || vars.YOUTUBE_PLAYLIST_ID }}
+        run: |
+          if [ -z "$PLAYLIST_ID" ]; then
+            echo "::error::No playlist configured. Set the repository variable YOUTUBE_PLAYLIST_ID (Settings -> Secrets and variables -> Actions -> Variables)."
+            exit 1
+          fi
+
+      - name: Upload new sermons to Spotify
+        env:
+          SPOTIFY_EMAIL: ${{ secrets.SPOTIFY_EMAIL }}
+          SPOTIFY_PASSWORD: ${{ secrets.SPOTIFY_PASSWORD }}
+          YTDLP_COOKIES: ${{ secrets.YTDLP_COOKIES }}
+          YTDLP_COOKIES_FILE: ${{ secrets.YTDLP_COOKIES_FILE }}
+          EPISODE_ID: ${{ inputs.video_id }}
+          YOUTUBE_PLAYLIST_ID: ${{ inputs.video_id == '' && github.event_name != 'push' && (inputs.playlist_id || vars.YOUTUBE_PLAYLIST_ID) || '' }}
+          SYNC_EXISTING_VIDEOS: ${{ inputs.sync_existing || vars.SYNC_EXISTING_VIDEOS || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          SAVE_AS_DRAFT: ${{ vars.SAVE_AS_DRAFT || 'false' }}
+          LOAD_THUMBNAIL: ${{ vars.LOAD_THUMBNAIL || 'false' }}
+          IS_EXPLICIT: ${{ vars.IS_EXPLICIT || 'false' }}
+          IS_SPONSORED: ${{ vars.IS_SPONSORED || 'false' }}
+          URL_IN_DESCRIPTION: ${{ vars.URL_IN_DESCRIPTION || 'false' }}
+          SET_PUBLISH_DATE: ${{ vars.SET_PUBLISH_DATE || 'false' }}
+          POSTPROCESSOR_ARGS: ${{ vars.POSTPROCESSOR_ARGS }}
+          MAX_VIDEOS_PER_RUN: ${{ vars.MAX_VIDEOS_PER_RUN || '3' }}
+          WAIT_TIMEOUT: ${{ vars.WAIT_TIMEOUT }}
+          UPLOAD_TIMEOUT: ${{ vars.UPLOAD_TIMEOUT }}
+          USER_AGENT: ${{ vars.USER_AGENT }}
+          STATE_FILE: state.json
+        run: npm start
+
+      - name: Upload failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upload-failure-screenshot
+          path: logs/screenshot.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save upload state
+        if: always()
+        run: |
+          if [ -f state.json ] && ! git diff --quiet -- state.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "Update uploaded video state"
+            pushed=false
+            for attempt in 1 2 3; do
+              if git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push; then
+                pushed=true
+                break
+              fi
+              sleep 5
+            done
+            if [ "$pushed" != "true" ]; then
+              echo "::error::Could not push state.json. Check workflow permissions and branch protection."
+              exit 1
+            fi
+          fi
